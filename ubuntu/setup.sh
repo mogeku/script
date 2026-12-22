@@ -1678,6 +1678,20 @@ step_nvim() {
     notes+=("设置 nvim push remote 失败")
     rc=1
   fi
+  local py3_venv="$HOME/.local/share/nvim/py3"
+  if [[ ! -x $py3_venv/bin/python || ! -x $py3_venv/bin/pip ]]; then
+    install_pkgs python3-venv || true
+    rm -rf "$py3_venv"
+    mkdir -p "$(dirname "$py3_venv")"
+    if ! run_logged python3 -m venv "$py3_venv"; then
+      notes+=("创建 nvim py3 venv 失败")
+    fi
+  fi
+  if [[ -x $py3_venv/bin/pip ]] && ! "$py3_venv/bin/python" -c "import pynvim" >/dev/null 2>&1; then
+    if ! run_logged "$py3_venv/bin/pip" install -U pynvim; then
+      notes+=("安装 pynvim 失败")
+    fi
+  fi
   if ((${#notes[@]})); then
     step_note="${notes[*]}"
     return 1
@@ -1686,16 +1700,23 @@ step_nvim() {
 }
 
 step_nerd_font() {
-  local src="$HOME/.config/fonts/JetBrains Mono Bold Nerd Font Complete Mono.ttf"
+  local src_dir="$HOME/.config/fonts"
   local fonts="$HOME/.local/share/fonts"
-  local dest="$fonts/JetBrains Mono Bold Nerd Font Complete Mono.ttf"
-  if [[ ! -f $src ]]; then
+  local -a src_files=()
+  shopt -s nullglob
+  src_files=("$src_dir"/JetBrainsMonoNerdFontMono-*.ttf)
+  shopt -u nullglob
+  if ((${#src_files[@]} == 0)); then
     step_note="找不到 Nerd Font 文件"
     return 1
   fi
   mkdir -p "$fonts"
-  cp -f "$src" "$dest" || { step_note="复制字体失败"; return 1; }
-  chmod 744 "$dest" || true
+  local f dest
+  for f in "${src_files[@]}"; do
+    dest="$fonts/$(basename "$f")"
+    cp -f "$f" "$dest" || { step_note="复制字体失败: $(basename "$f")"; return 1; }
+    chmod 744 "$dest" || true
+  done
   if ! command -v fc-cache >/dev/null 2>&1; then
     install_pkgs fontconfig || true
   fi
@@ -1856,12 +1877,15 @@ undo_edge() {
 }
 
 undo_font() {
-  local dest="$HOME/.local/share/fonts/JetBrains Mono Bold Nerd Font Complete Mono.ttf"
-  if [[ ! -f $dest ]]; then
+  local -a files=()
+  shopt -s nullglob
+  files=("$HOME/.local/share/fonts"/JetBrainsMonoNerdFontMono-*.ttf "$HOME/.local/share/fonts/JetBrains Mono Bold Nerd Font Complete Mono.ttf")
+  shopt -u nullglob
+  if ((${#files[@]} == 0)); then
     step_note="未安装"
     return 2
   fi
-  rm -f "$dest" || { step_note="删除字体失败"; return 1; }
+  rm -f "${files[@]}" || { step_note="删除字体失败"; return 1; }
   if command -v fc-cache >/dev/null 2>&1; then
     run_logged fc-cache -f "$HOME/.local/share/fonts" || true
   fi
