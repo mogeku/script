@@ -70,7 +70,8 @@ ensure_local_key() {
 key_ok() {
   local target="$1" jump="${2:-}"
   if [[ -n "$jump" ]]; then
-    ssh "${SSH_OPTS[@]}" -o BatchMode=yes -o ConnectTimeout=5 \
+    ssh "${SSH_OPTS[@]}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+      -o BatchMode=yes -o ConnectTimeout=5 \
       -J "${SSH_USER}@${jump}" "${SSH_USER}@${target}" true >/dev/null 2>&1
   else
     ssh "${SSH_OPTS[@]}" -o BatchMode=yes -o ConnectTimeout=5 \
@@ -82,7 +83,8 @@ connect_with_key() {
   if [[ "$DEVICE" == "hdu" ]]; then
     exec ssh "${SSH_OPTS[@]}" "${SSH_USER}@${TARGET_IP}" "$@"
   else
-    exec ssh "${SSH_OPTS[@]}" -J "${SSH_USER}@${ROBOT_IP}" "${SSH_USER}@${TARGET_IP}" "$@"
+    exec ssh "${SSH_OPTS[@]}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+      -J "${SSH_USER}@${ROBOT_IP}" "${SSH_USER}@${TARGET_IP}" "$@"
   fi
 }
 
@@ -134,7 +136,7 @@ for node in adu mdu; do
   if ! key_ok "$node_ip" "$ROBOT_IP"; then
     echo "Installing public key on ${node} (${node_ip}) via ${ROBOT_IP}..."
     sshpass -f "$PASS_FILE" ssh-copy-id -i "$PUB_KEY" \
-      -o StrictHostKeyChecking=accept-new \
+      -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
       -o "ProxyJump=${SSH_USER}@${ROBOT_IP}" \
       "${SSH_USER}@${node_ip}" || echo "Warning: failed to install key on ${node} (${node_ip}), skipping." >&2
   fi
