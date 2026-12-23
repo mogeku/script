@@ -63,7 +63,7 @@ ensure_local_key() {
   if [[ ! -f "$PUB_KEY" ]]; then
     mkdir -p "$HOME/.ssh"
     chmod 700 "$HOME/.ssh"
-    ssh-keygen -t ed25519 -N "" -f "$KEY_FILE" -C "${USER}@wsl"
+    ssh-keygen -t ed25519 -N "" -f "$KEY_FILE" -C "lijingguo1"
   fi
 }
 
@@ -125,14 +125,20 @@ if ! key_ok "$ROBOT_IP"; then
     "${SSH_USER}@${ROBOT_IP}"
 fi
 
-# If target is adu/mdu, install key on target via hdu
-if [[ "$DEVICE" != "hdu" ]]; then
-  echo "Installing public key on ${DEVICE} (${TARGET_IP}) via ${ROBOT_IP}..."
-  sshpass -f "$PASS_FILE" ssh-copy-id -i "$PUB_KEY" \
-    -o StrictHostKeyChecking=accept-new \
-    -o "ProxyJump=${SSH_USER}@${ROBOT_IP}" \
-    "${SSH_USER}@${TARGET_IP}"
-fi
+# Install key on both adu and mdu via hdu during initialization
+for node in adu mdu; do
+  case "$node" in
+    adu) node_ip="10.42.10.11" ;;
+    mdu) node_ip="10.42.10.12" ;;
+  esac
+  if ! key_ok "$node_ip" "$ROBOT_IP"; then
+    echo "Installing public key on ${node} (${node_ip}) via ${ROBOT_IP}..."
+    sshpass -f "$PASS_FILE" ssh-copy-id -i "$PUB_KEY" \
+      -o StrictHostKeyChecking=accept-new \
+      -o "ProxyJump=${SSH_USER}@${ROBOT_IP}" \
+      "${SSH_USER}@${node_ip}" || echo "Warning: failed to install key on ${node} (${node_ip}), skipping." >&2
+  fi
+done
 
 rm -f "$PASS_FILE"
 trap - EXIT
