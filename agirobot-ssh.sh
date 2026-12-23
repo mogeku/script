@@ -10,7 +10,7 @@ Usage: agirobot-ssh <robot-ip> [hdu|adu|mdu] [extra ssh args...]
 
 Devices:
   hdu  (default) -> <robot-ip>
-  adu            -> 10.42.10.10 (via <robot-ip>)
+  adu            -> 10.42.10.11 (via <robot-ip>)
   mdu            -> 10.42.10.12 (via <robot-ip>)
 
 Password is read from AGIROBOT_SSH_PASS in ~/.secrets.env (not committed to git).
@@ -69,7 +69,7 @@ case "$DEVICE" in
   adu)
     exec sshpass -e ssh "${SSH_OPTS[@]}" \
       -o "ProxyCommand=${PROXY_CMD}" \
-      "${SSH_USER}@10.42.10.10" "$@"
+      "${SSH_USER}@10.42.10.11" "$@"
     ;;
   mdu)
     exec sshpass -e ssh "${SSH_OPTS[@]}" \
