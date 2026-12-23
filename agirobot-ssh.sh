@@ -60,18 +60,20 @@ SSH_OPTS=(
 
 export SSHPASS="$AGIROBOT_SSH_PASS"
 
+PROXY_CMD="bash -c 'source \"$SECRETS_FILE\" && SSHPASS=\"\$AGIROBOT_SSH_PASS\" exec sshpass -e ssh -o StrictHostKeyChecking=accept-new -W %h:%p ${SSH_USER}@${ROBOT_IP}'"
+
 case "$DEVICE" in
   hdu)
     exec sshpass -e ssh "${SSH_OPTS[@]}" "${SSH_USER}@${ROBOT_IP}" "$@"
     ;;
   adu)
     exec sshpass -e ssh "${SSH_OPTS[@]}" \
-      -o "ProxyCommand=sshpass -e ssh -o StrictHostKeyChecking=accept-new -W %h:%p ${SSH_USER}@${ROBOT_IP}" \
+      -o "ProxyCommand=${PROXY_CMD}" \
       "${SSH_USER}@10.42.10.10" "$@"
     ;;
   mdu)
     exec sshpass -e ssh "${SSH_OPTS[@]}" \
-      -o "ProxyCommand=sshpass -e ssh -o StrictHostKeyChecking=accept-new -W %h:%p ${SSH_USER}@${ROBOT_IP}" \
+      -o "ProxyCommand=${PROXY_CMD}" \
       "${SSH_USER}@10.42.10.12" "$@"
     ;;
 esac
