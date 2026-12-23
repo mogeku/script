@@ -2,33 +2,27 @@
 set -euo pipefail
 
 SECRETS_FILE="${SECRETS_FILE:-$HOME/.secrets.env}"
-HOSTS_FILE="${AGIROBOT_HOSTS_FILE:-$HOME/.agirobot_hosts}"
 SSH_USER="agi"
+KEY_FILE="$HOME/.ssh/id_ed25519"
+PUB_KEY="${KEY_FILE}.pub"
 
 usage() {
   cat <<'EOF'
-Usage: agirobot-ssh <robot-ip> [hdu|adu|mdu] [-s <serial>] [extra ssh args...]
+Usage: agirobot-ssh <robot-ip> [hdu|adu|mdu] [extra ssh args...]
 
 Devices:
   hdu  (default) -> <robot-ip>
   adu            -> 10.42.10.11 (via <robot-ip>)
   mdu            -> 10.42.10.12 (via <robot-ip>)
 
-Options:
-  -s, --serial <sn>  Robot serial number (last 6 chars + AGIROBOT_PASS_SUFFIX).
-                     Automatically cached in ~/.agirobot_hosts per IP.
-  -h, --help         Show this help message.
-
-Secrets are read from ~/.secrets.env (not committed to git).
+Tries passwordless SSH key login first.
+If unreachable by key, prompts for the last 6 digits of the robot serial
+number, installs your public key automatically, and connects seamlessly.
 EOF
   exit 1
 }
 
-if [[ $# -lt 1 ]]; then
-  usage
-fi
-
-if [[ "$1" == "-h" || "$1" == "--help" ]]; then
+if [[ $# -lt 1 || "$1" == "-h" || "$1" == "--help" ]]; then
   usage
 fi
 
@@ -36,121 +30,111 @@ ROBOT_IP="$1"
 shift
 
 DEVICE="hdu"
-SERIAL=""
-EXTRA_ARGS=()
-
-while [[ $# -gt 0 ]]; do
+if [[ $# -gt 0 ]]; then
   case "$1" in
     hdu|adu|mdu)
       DEVICE="$1"
       shift
       ;;
-    -s|--serial)
-      if [[ $# -lt 2 ]]; then
-        echo "Error: $1 requires a serial number argument." >&2
-        exit 1
-      fi
-      SERIAL="$2"
-      shift 2
-      ;;
     -h|--help)
       usage
       ;;
-    *)
-      EXTRA_ARGS+=("$1")
-      shift
-      ;;
   esac
-done
+fi
 
 if [[ -f "$SECRETS_FILE" ]]; then
   # shellcheck disable=SC1090
   source "$SECRETS_FILE"
 fi
-
-if ! command -v sshpass >/dev/null 2>&1; then
-  echo "Error: sshpass is not installed. Run: sudo apt install sshpass" >&2
-  exit 1
-fi
-
-get_cached_serial() {
-  local ip="$1"
-  [[ -f "$HOSTS_FILE" ]] || return 0
-  awk -F= -v ip="$ip" '$1 == ip { print $2; exit }' "$HOSTS_FILE"
-}
-
-save_cached_serial() {
-  local ip="$1" sn6="$2" tmp
-  touch "$HOSTS_FILE"
-  chmod 600 "$HOSTS_FILE"
-  tmp="$(mktemp)"
-  awk -F= -v ip="$ip" '$1 != ip' "$HOSTS_FILE" >"$tmp"
-  printf '%s=%s\n' "$ip" "$sn6" >>"$tmp"
-  mv "$tmp" "$HOSTS_FILE"
-  chmod 600 "$HOSTS_FILE"
-}
-
-PASS=""
-if [[ -n "$SERIAL" ]]; then
-  SN6="${SERIAL: -6}"
-  save_cached_serial "$ROBOT_IP" "$SN6"
-  if [[ -n "${AGIROBOT_PASS_SUFFIX:-}" ]]; then
-    PASS="${SN6}${AGIROBOT_PASS_SUFFIX}"
-  fi
-else
-  CACHED_SN6="$(get_cached_serial "$ROBOT_IP")"
-  if [[ -n "$CACHED_SN6" && -n "${AGIROBOT_PASS_SUFFIX:-}" ]]; then
-    PASS="${CACHED_SN6}${AGIROBOT_PASS_SUFFIX}"
-  elif [[ -n "${AGIROBOT_SSH_PASS:-}" ]]; then
-    PASS="$AGIROBOT_SSH_PASS"
-  fi
-fi
-
-if [[ -z "$PASS" && -t 0 && -n "${AGIROBOT_PASS_SUFFIX:-}" ]]; then
-  read -r -p "Enter serial number for ${ROBOT_IP} (will cache last 6 chars): " INPUT_SN
-  if [[ -n "$INPUT_SN" ]]; then
-    SN6="${INPUT_SN: -6}"
-    save_cached_serial "$ROBOT_IP" "$SN6"
-    PASS="${SN6}${AGIROBOT_PASS_SUFFIX}"
-  fi
-fi
-
-if [[ -z "$PASS" ]]; then
-  echo "Error: Cannot determine password for ${ROBOT_IP}. Pass -s <serial> or set AGIROBOT_SSH_PASS in $SECRETS_FILE." >&2
-  exit 1
-fi
+PASS_SUFFIX="${AGIROBOT_PASS_SUFFIX:-TyA3E3}"
 
 SSH_OPTS=(
   -o StrictHostKeyChecking=accept-new
   -o ServerAliveInterval=30
 )
 
-export SSHPASS="$PASS"
-# Pass password to ProxyCommand via a short-lived temp file (600) so it never appears in ps
-PASS_FILE=""
-cleanup() {
-  [[ -n "$PASS_FILE" && -f "$PASS_FILE" ]] && rm -f "$PASS_FILE"
-}
-trap cleanup EXIT
-
 case "$DEVICE" in
-  hdu)
-    exec sshpass -e ssh "${SSH_OPTS[@]}" "${SSH_USER}@${ROBOT_IP}" "${EXTRA_ARGS[@]}"
-    ;;
-  adu)
-    PASS_FILE="$(mktemp)"
-    chmod 600 "$PASS_FILE"
-    printf '%s' "$PASS" >"$PASS_FILE"
-    sshpass -f "$PASS_FILE" ssh "${SSH_OPTS[@]}" \
-      -o "ProxyCommand=sshpass -f '$PASS_FILE' ssh -o StrictHostKeyChecking=accept-new -W %h:%p ${SSH_USER}@${ROBOT_IP}" \
-      "${SSH_USER}@10.42.10.11" "${EXTRA_ARGS[@]}"
-    ;;
-  mdu)
-    PASS_FILE="$(mktemp)"
-    chmod 600 "$PASS_FILE"
-    printf '%s' "$PASS" >"$PASS_FILE"
-    sshpass -f "$PASS_FILE" ssh "${SSH_OPTS[@]}" \
-      -o "ProxyCommand=sshpass -f '$PASS_FILE' ssh -o StrictHostKeyChecking=accept-new -W %h:%p ${SSH_USER}@${ROBOT_IP}" \
-      "${SSH_USER}@10.42.10.12" "${EXTRA_ARGS[@]}"
-    ;;
+  hdu) TARGET_IP="$ROBOT_IP" ;;
+  adu) TARGET_IP="10.42.10.11" ;;
+  mdu) TARGET_IP="10.42.10.12" ;;
 esac
+
+ensure_local_key() {
+  if [[ ! -f "$PUB_KEY" ]]; then
+    mkdir -p "$HOME/.ssh"
+    chmod 700 "$HOME/.ssh"
+    ssh-keygen -t ed25519 -N "" -f "$KEY_FILE" -C "${USER}@wsl"
+  fi
+}
+
+key_ok() {
+  local target="$1" jump="${2:-}"
+  if [[ -n "$jump" ]]; then
+    ssh "${SSH_OPTS[@]}" -o BatchMode=yes -o ConnectTimeout=5 \
+      -J "${SSH_USER}@${jump}" "${SSH_USER}@${target}" true >/dev/null 2>&1
+  else
+    ssh "${SSH_OPTS[@]}" -o BatchMode=yes -o ConnectTimeout=5 \
+      "${SSH_USER}@${target}" true >/dev/null 2>&1
+  fi
+}
+
+connect_with_key() {
+  if [[ "$DEVICE" == "hdu" ]]; then
+    exec ssh "${SSH_OPTS[@]}" "${SSH_USER}@${TARGET_IP}" "$@"
+  else
+    exec ssh "${SSH_OPTS[@]}" -J "${SSH_USER}@${ROBOT_IP}" "${SSH_USER}@${TARGET_IP}" "$@"
+  fi
+}
+
+# 1. Fast path: try passwordless SSH key login directly
+if [[ "$DEVICE" == "hdu" ]]; then
+  if key_ok "$TARGET_IP"; then
+    connect_with_key "$@"
+  fi
+else
+  if key_ok "$TARGET_IP" "$ROBOT_IP"; then
+    connect_with_key "$@"
+  fi
+fi
+
+# 2. Key login failed -> prompt for last 6 chars of serial, copy key, then connect
+if ! command -v sshpass >/dev/null 2>&1; then
+  echo "Error: sshpass is not installed. Run: sudo apt install sshpass" >&2
+  exit 1
+fi
+
+ensure_local_key
+
+read -r -p "Key login failed. Enter last 6 chars of serial number for ${ROBOT_IP}: " SN6
+if [[ -z "$SN6" ]]; then
+  echo "Error: Serial number cannot be empty." >&2
+  exit 1
+fi
+PASS="${SN6: -6}${PASS_SUFFIX}"
+
+PASS_FILE="$(mktemp)"
+chmod 600 "$PASS_FILE"
+trap 'rm -f "$PASS_FILE"' EXIT
+printf '%s' "$PASS" >"$PASS_FILE"
+
+# Ensure hdu has our key first
+if ! key_ok "$ROBOT_IP"; then
+  echo "Installing public key on hdu (${ROBOT_IP})..."
+  sshpass -f "$PASS_FILE" ssh-copy-id -i "$PUB_KEY" \
+    -o StrictHostKeyChecking=accept-new \
+    "${SSH_USER}@${ROBOT_IP}"
+fi
+
+# If target is adu/mdu, install key on target via hdu
+if [[ "$DEVICE" != "hdu" ]]; then
+  echo "Installing public key on ${DEVICE} (${TARGET_IP}) via ${ROBOT_IP}..."
+  sshpass -f "$PASS_FILE" ssh-copy-id -i "$PUB_KEY" \
+    -o StrictHostKeyChecking=accept-new \
+    -o "ProxyJump=${SSH_USER}@${ROBOT_IP}" \
+    "${SSH_USER}@${TARGET_IP}"
+fi
+
+rm -f "$PASS_FILE"
+trap - EXIT
+
+connect_with_key "$@"
